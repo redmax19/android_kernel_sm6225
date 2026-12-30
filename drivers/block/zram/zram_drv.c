@@ -41,7 +41,8 @@ static DEFINE_IDR(zram_index_idr);
 static DEFINE_MUTEX(zram_index_mutex);
 
 static int zram_major;
-static const char *default_compressor = "lzo-rle";
+/* LZ4 favors low compression/decompression latency on mobile SoCs. */
+static const char *default_compressor = "lz4";
 
 /* Module params (documentation at end) */
 static unsigned int num_devices = 1;
@@ -1341,7 +1342,8 @@ static int __zram_bvec_read(struct zram *zram, struct page *page, u32 index,
 	void *src, *dst;
 
 	zram_slot_lock(zram, index);
-	if (zram_test_flag(zram, index, ZRAM_WB)) {
+	/* Writeback is uncommon; keep the in-RAM read path as the fast path. */
+	if (unlikely(zram_test_flag(zram, index, ZRAM_WB))) {
 		struct bio_vec bvec;
 
 		zram_slot_unlock(zram, index);
@@ -1401,7 +1403,8 @@ static int zram_bvec_read(struct zram *zram, struct bio_vec *bvec,
 	struct page *page;
 
 	page = bvec->bv_page;
-	if (is_partial_io(bvec)) {
+	/* Full-page swap I/O is the common case; avoid the partial-I/O path. */
+	if (unlikely(is_partial_io(bvec))) {
 		/* Use a temporary buffer to decompress the page */
 		page = alloc_page(GFP_NOIO|__GFP_HIGHMEM);
 		if (!page)
@@ -1471,7 +1474,8 @@ compress_again:
 		return ret;
 	}
 
-	if (comp_len >= huge_class_size)
+	/* Most pages compress below the huge-object threshold. */
+	if (unlikely(comp_len >= huge_class_size))
 		comp_len = PAGE_SIZE;
 	/*
 	 * entry allocation has 2 paths:
@@ -1517,7 +1521,7 @@ compress_again:
 			    zram_entry_handle(zram, entry), ZS_MM_WO);
 
 	src = zstrm->buffer;
-	if (comp_len == PAGE_SIZE)
+	if (unlikely(comp_len == PAGE_SIZE))
 		src = kmap_atomic(page);
 	memcpy(dst, src, comp_len);
 	if (comp_len == PAGE_SIZE)
@@ -1535,7 +1539,7 @@ out:
 	zram_slot_lock(zram, index);
 	zram_free_page(zram, index);
 
-	if (comp_len == PAGE_SIZE) {
+	if (unlikely(comp_len == PAGE_SIZE)) {
 		zram_set_flag(zram, index, ZRAM_HUGE);
 		atomic64_inc(&zram->stats.huge_pages);
 	}
@@ -1563,7 +1567,8 @@ static int zram_bvec_write(struct zram *zram, struct bio_vec *bvec,
 	struct bio_vec vec;
 
 	vec = *bvec;
-	if (is_partial_io(bvec)) {
+	/* Full-page swap I/O is the common case. */
+	if (unlikely(is_partial_io(bvec))) {
 		void *dst;
 		/*
 		 * This is a partial IO. We need to read the full page
