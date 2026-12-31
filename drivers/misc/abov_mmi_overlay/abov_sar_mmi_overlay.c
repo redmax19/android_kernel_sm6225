@@ -1477,7 +1477,7 @@ static int abov_fw_update(bool force)
 	char fw_name[32] = {0};
 
 	strcpy(fw_name, this->board->fw_name);
-	strlcat(fw_name, ".BIN", NAME_MAX);
+	strlcat(fw_name, ".BIN", sizeof(fw_name));
 	rc = request_firmware(&fw, fw_name, this->pdev);
 	if (rc < 0) {
 		read_register(this, ABOV_VERSION_REG, &fw_version);
