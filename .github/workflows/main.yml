@@ -1,0 +1,63 @@
+name: Build kernel guamp
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build
+
+    runs-on: ubuntu-24.04
+    env:
+      TOOLCHAIN_URI: "https://github.com/redmax19/files/releases/download/1/clang-r639965.tar.gz"
+      ARCH: arm64
+      LLVM: 1
+      LLVM_IAS: 1
+
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v7
+      
+    - name: Cache toolchain
+      id: cache-toolchain
+      uses: actions/cache@v5
+      with:
+        path: toolchain
+        key: toolchain-${{ env.TOOLCHAIN_URI }}
+    - name: Get toolchain
+      if: steps.cache-toolchain.outputs.cache-hit != 'true'
+      run: |
+        mkdir --parents toolchain/clang/host/linux-x86
+        curl --silent "${{ env.TOOLCHAIN_URI }}" | tar --extract --directory=toolchain/clang/host/linux-x86 --gzip
+
+    - name: Setup toolchain path
+      run: echo "${{ github.workspace }}/toolchain/clang/host/linux-x86/bin" >> $GITHUB_PATH
+
+    - name: AnyKernel3
+      run: git clone https://github.com/redmax19/AnyKernel3
+
+    - name: ksu
+      run: |
+        wget https://raw.githubusercontent.com/redmax19/NonGKI_Kernel_Build_2nd/refs/heads/mainline/Patches/susfs_inline_hook_patches.sh
+        wget https://raw.githubusercontent.com/redmax19/NonGKI_Kernel_Build_2nd/refs/heads/mainline/Patches/Patch/susfs_patch_to_4.19.patch
+        curl -LSs "https://raw.githubusercontent.com/Baka-SU/BakaSU/main/kernel/setup.sh" | bash
+        bash susfs_inline_hook_patches.sh
+        patch -p1 -F3 < susfs_patch_to_4.19.patch
+
+    - name: Build
+      run: |
+        make O=out guamp_defconfig
+        make O=out --jobs=$(nproc) Image
+
+    - name: Build AnyKernel package
+      run: |
+        cp out/arch/arm64/boot/Image AnyKernel3/Image
+
+        cd AnyKernel3
+        zip -r9 "../guamp Kernel.zip" * -x .git .github README.md *placeholder
+
+    - name: Upload AnyKernel package
+      uses: actions/upload-artifact@v7
+      with:
+        name: AnyKernel package
+        path: guamp Kernel.zip
